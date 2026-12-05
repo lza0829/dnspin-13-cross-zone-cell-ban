@@ -7,6 +7,10 @@
   --线: #c9b8a2;
   --危: #a33b2a;
   --卡: #fffaf3;
+  --甲: #1f5fa8;
+  --甲浅: #e4eefb;
+  --乙: #9a4a12;
+  --乙浅: #f8e9da;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -96,6 +100,40 @@ th { color: var(--青); font-weight: 700; background: rgba(15,92,90,0.06); }
   color: var(--墨);
 }
 .副 { margin: 0 0 1rem; opacity: 0.78; max-width: 36rem; }
+
+/* 区隔离：甲乙区徽分色、按区拆表 */
+.区对 { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
+.区表 { border: 1px solid var(--线); border-radius: 8px; padding: 0.6rem 0.7rem; background: #fffdf9; }
+.区表 h3 { margin: 0 0 0.5rem; font-family: "Fraunces", Georgia, serif; font-size: 1.05rem; }
+.区表.甲 h3 { color: var(--甲); }
+.区表.乙 h3 { color: var(--乙); }
+.区表.甲 { border-top: 3px solid var(--甲); }
+.区表.乙 { border-top: 3px solid var(--乙); }
+.区表.未 { border-top: 3px solid var(--线); }
+.区徽对 { display: flex; gap: 0.75rem; list-style: none; padding: 0; margin: 0.75rem 0 0; }
+.区徽 { border-radius: 8px; padding: 0.65rem 0.9rem; min-width: 8rem; border: 1px solid; }
+.区徽.甲 { background: var(--甲浅); border-color: var(--甲); }
+.区徽.乙 { background: var(--乙浅); border-color: var(--乙); }
+.区徽 b { display: block; font-size: 1.25rem; }
+.区徽.甲 b { color: var(--甲); }
+.区徽.乙 b { color: var(--乙); }
+.区徽 span { font-size: 0.78rem; opacity: 0.75; }
+.甲 td:first-child, .甲 h3 { color: var(--甲); }
+.乙 td:first-child, .乙 h3 { color: var(--乙); }
+.好 { color: var(--青); margin: 0.4rem 0 0.7rem; }
+.危 { color: var(--危); font-weight: 700; }
+.空 { opacity: 0.6; font-size: 0.9rem; }
+.点验 { margin-top: 1.25rem; }
+.点验 h3 { font-family: "Fraunces", Georgia, serif; color: var(--青); }
+.串禁 { font-family: ui-monospace, monospace; font-size: 0.85rem; opacity: 0.85; }
+select, input {
+  font-family: inherit;
+  border: 1px solid var(--青);
+  border-radius: 7px;
+  padding: 0.42rem 0.6rem;
+  background: #fff;
+  color: var(--墨);
+}
 @media (max-width: 820px) {
   .壳 { grid-template-columns: 1fr; }
   .轨 { flex-direction: row; flex-wrap: wrap; }

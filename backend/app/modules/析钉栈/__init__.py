@@ -5,6 +5,8 @@ import hashlib
 import time
 from typing import Any
 
+from app.modules import 跨区串格禁
+
 
 DDL = """
 CREATE TABLE IF NOT EXISTS 问询池 (
@@ -67,6 +69,8 @@ CREATE TABLE IF NOT EXISTS 半截脏 (
 def 初始化(c) -> None:
     c.executescript(DDL)
     c.commit()
+    # 区目录与禁证表同迁，并与正/负格、命中账的区号列一起补齐。
+    跨区串格禁.初始化(c)
 
 
 def _now() -> float:
@@ -100,12 +104,17 @@ def 清场归零(c) -> dict:
             )
     c.execute("DELETE FROM 半截脏")
     c.execute("INSERT INTO 半截脏(键,脏) VALUES('回填',0)")
+    # 甲乙同名键、不同格号；正/负格按区落表。
+    跨区串格禁.重新种区(c)
     c.commit()
     return {"ok": True, "权威源": 2}
 
 
-def 灌一撮问询(c, 条数: int = 3) -> dict:
-    """灌问询：先查正/负格，未命中则权威回填正格（空权威→负格）。"""
+def 灌一撮问询(c, 条数: int = 3, 区号: str = "甲区") -> dict:
+    """灌问询：先查正/负格，未命中则权威回填正格（空权威→负格）。
+
+    入口带区号；本区只认本区格，绝不串到别区同名键的格。
+    """
     keys = ["svc.local", "api.edge", "ghost.gone", "miss.temp"][: max(1, min(条数, 4))]
     出 = []
     ts = _now()
@@ -116,41 +125,43 @@ def 灌一撮问询(c, 条数: int = 3) -> dict:
             (问号, 键, "待", ts),
         )
         正 = c.execute(
-            "SELECT * FROM 正缓存格 WHERE 名键=? AND 态='活' ORDER BY 入时 DESC LIMIT 1",
-            (键,),
+            "SELECT * FROM 正缓存格 WHERE 名键=? AND 区号=? AND 态='活' ORDER BY 入时 DESC LIMIT 1",
+            (键, 区号),
         ).fetchone()
         负 = c.execute(
-            "SELECT * FROM 负缓存格 WHERE 名键=? AND 态='活' ORDER BY 入时 DESC LIMIT 1",
-            (键,),
+            "SELECT * FROM 负缓存格 WHERE 名键=? AND 区号=? AND 态='活' ORDER BY 入时 DESC LIMIT 1",
+            (键, 区号),
         ).fetchone()
         账号 = f"账-{问号}"
         if 正:
             命中态 = "正命中"
+            格号 = 正["格号"]
             c.execute("UPDATE 问询池 SET 态=? WHERE 问号=?", ("已答", 问号))
         elif 负:
             命中态 = "负命中"
+            格号 = 负["格号"]
             c.execute("UPDATE 问询池 SET 态=? WHERE 问号=?", ("已答", 问号))
         else:
             权 = c.execute("SELECT * FROM 权威答 WHERE 名键=?", (键,)).fetchone()
             if 权:
                 格号 = f"正-{问号}"
                 c.execute(
-                    "INSERT INTO 正缓存格(格号,名键,应答摘要,TTL秒,入时,态) VALUES(?,?,?,?,?,?)",
-                    (格号, 键, 权["应答摘要"], 120, ts, "活"),
+                    "INSERT INTO 正缓存格(格号,名键,应答摘要,TTL秒,入时,态,区号) VALUES(?,?,?,?,?,?,?)",
+                    (格号, 键, 权["应答摘要"], 120, ts, "活", 区号),
                 )
                 命中态 = "权威回填"
                 c.execute("UPDATE 问询池 SET 态=? WHERE 问号=?", ("已答", 问号))
             else:
                 格号 = f"负-{问号}"
                 c.execute(
-                    "INSERT INTO 负缓存格(格号,名键,拒因,TTL秒,入时,态) VALUES(?,?,?,?,?,?)",
-                    (格号, 键, "权威无答", 60, ts, "活"),
+                    "INSERT INTO 负缓存格(格号,名键,拒因,TTL秒,入时,态,区号) VALUES(?,?,?,?,?,?,?)",
+                    (格号, 键, "权威无答", 60, ts, "活", 区号),
                 )
                 命中态 = "权威回填"
                 c.execute("UPDATE 问询池 SET 态=? WHERE 问号=?", ("已答", 问号))
         c.execute(
-            "INSERT INTO 命中账(账号,问号,名键,命中态,时) VALUES(?,?,?,?,?)",
-            (账号, 问号, 键, 命中态, ts),
+            "INSERT INTO 命中账(账号,问号,名键,命中态,时,区号,格号) VALUES(?,?,?,?,?,?,?)",
+            (账号, 问号, 键, 命中态, ts, 区号, 格号),
         )
         出.append({"问号": 问号, "名键": 键, "命中态": 命中态})
     c.commit()
@@ -199,9 +210,16 @@ def 权威刷新回填(c, 名键: str = "svc.local") -> dict:
 
 
 def 半截回填(c, 名键: str = "api.edge") -> dict:
-    """底座演示半截脏标记；正式半截回滚空桩另实装。"""
+    """底座演示半截脏标记；正式半截回滚空桩另实装。
+
+    半写后禁用“假已改”：禁证验不过、格侧却还贴着证号时，不报成功。
+    """
     c.execute("UPDATE 半截脏 SET 脏=1 WHERE 键='回填'")
     c.commit()
+    try:
+        跨区串格禁.半写后禁假已改(c)
+    except ValueError:
+        return {"ok": False, "半截脏": True, "错码": 跨区串格禁.错码_翻空}
     return {"ok": True, "半截脏": True, "名键": 名键}
 
 
@@ -215,7 +233,18 @@ def 析核对(c) -> dict:
     开源 = c.execute("SELECT COUNT(*) FROM 权威源 WHERE 态='开'").fetchone()[0]
     环占用对齐 = 正活 >= 0 and 开源 > 0
     水位未越尾 = True
-    核对位 = "通过" if (环占用对齐 and not 半截脏 and 命中 >= 0) else "未齐"
+    区 = 跨区串格禁.核对(c)
+    核对位 = (
+        "通过"
+        if (
+            环占用对齐
+            and not 半截脏
+            and 命中 >= 0
+            and 区["核对位"] == "通过"
+            and 区["权威源开"] > 0
+        )
+        else "未齐"
+    )
     return {
         "核对位": 核对位,
         "正格活": 正活,
@@ -225,6 +254,7 @@ def 析核对(c) -> dict:
         "半截脏": 半截脏,
         "环占用对齐": 环占用对齐,
         "水位未越尾": 水位未越尾,
+        **区,
     }
 
 
@@ -238,6 +268,9 @@ def 列表(c, 名: str) -> list[dict[str, Any]]:
         "权威答",
         "命中账",
         "空桩",
+        "区目录",
+        "禁证",
+        "区改写计数",
     }
     if 名 not in 允许:
         raise ValueError(f"未知表:{名}")
@@ -253,4 +286,6 @@ def 情概况(c) -> dict:
         "命中": c.execute("SELECT COUNT(*) FROM 命中账").fetchone()[0],
         "权威开": c.execute("SELECT COUNT(*) FROM 权威源 WHERE 态='开'").fetchone()[0],
         "空桩": c.execute("SELECT COUNT(*) FROM 空桩").fetchone()[0],
+        "区": 跨区串格禁.区概况(c),
+        "串格水位": 跨区串格禁.串格水位(c),
     }
